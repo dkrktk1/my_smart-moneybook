@@ -63,7 +63,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { ConfirmModal } from './components/ConfirmModal';
 import { TransactionModal } from './components/TransactionModal';
 import { LoginLockScreen } from './components/LoginLockScreen';
-import { PWAInstallButton } from './components/PWAInstallButton';
+import { PWAInstallBanner, PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { DashboardTab } from './components/DashboardTab';
 import { TransactionsTab } from './components/TransactionsTab';
@@ -1594,6 +1594,7 @@ export default function App() {
           initialNotice={lockNotice}
           onUnlocked={handleUnlocked}
         />
+        <PWAInstallBanner />
         <OfflineIndicator />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
@@ -1870,6 +1871,8 @@ export default function App() {
         modal={confirmModal}
         onClose={() => setConfirmModal(null)}
       />
+
+      <PWAInstallBanner hasBottomNav />
 
       <OfflineIndicator />
 

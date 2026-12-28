@@ -37,7 +37,21 @@ function checkStandalone(): boolean {
 function checkIOS(): boolean {
   if (typeof window === 'undefined') return false;
   const ua = window.navigator.userAgent.toLowerCase();
-  return /iphone|ipad|ipod/.test(ua);
+  const isIPadOS =
+    window.navigator.platform === 'MacIntel' &&
+    window.navigator.maxTouchPoints > 1;
+  return /iphone|ipad|ipod/.test(ua) || isIPadOS;
+}
+
+function checkAndroid(): boolean {
+  if (typeof window === 'undefined') return false;
+  return /android/i.test(window.navigator.userAgent);
+}
+
+function checkInAppBrowser(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent;
+  return /KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\/|DaumApps/i.test(ua);
 }
 
 export function usePWAInstall() {
@@ -45,6 +59,8 @@ export function usePWAInstall() {
     useState<BeforeInstallPromptEvent | null>(() => capturedPrompt);
   const [isInstalled, setIsInstalled] = useState<boolean>(() => checkStandalone());
   const [isIOS] = useState<boolean>(() => checkIOS());
+  const [isAndroid] = useState<boolean>(() => checkAndroid());
+  const [isInAppBrowser] = useState<boolean>(() => checkInAppBrowser());
 
   useEffect(() => {
     const sync = () => {
@@ -93,6 +109,8 @@ export function usePWAInstall() {
     isInstallable: Boolean(deferredPrompt),
     isInstalled,
     isIOS,
+    isAndroid,
+    isInAppBrowser,
     install,
   };
 }
