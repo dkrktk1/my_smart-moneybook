@@ -30,7 +30,7 @@ interface TransactionsTabProps {
   recurringCount?: number;
   onClearInitialMajorFilter?: () => void;
   onYearChange: (year: string) => void;
-  onAddTransaction: () => void;
+  onAddTransaction: (defaultDate?: string) => void;
   onEditTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (tx: Transaction) => void;
   onOpenSettings: () => void;
@@ -364,7 +364,7 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
             )}
             <button
               type="button"
-              onClick={onAddTransaction}
+              onClick={() => onAddTransaction()}
               className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
@@ -562,7 +562,7 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
               )}
               <button
                 type="button"
-                onClick={onAddTransaction}
+                onClick={() => onAddTransaction()}
                 className="px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
               >
                 + 거래 추가
@@ -583,6 +583,17 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
                       <span className="text-[11px] font-mono-num text-slate-400">
                         {group.items.length}건
                       </span>
+                      {/^\d{4}-\d{2}-\d{2}$/.test(group.date) && (
+                        <button
+                          type="button"
+                          onClick={() => onAddTransaction(group.date)}
+                          title={`${group.displayDate}에 거래 추가`}
+                          aria-label={`${group.displayDate}에 거래 추가`}
+                          className="inline-flex items-center justify-center w-6 h-6 rounded-md text-slate-500 bg-white border border-slate-200 hover:text-blue-600 hover:border-blue-300 hover:bg-blue-50 transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                     <div className="flex items-center gap-3 text-xs font-mono-num">
                       {group.income > 0 && (
@@ -723,6 +734,17 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
                       <span className="text-[11px] font-mono-num text-slate-400">
                         {group.items.length}건
                       </span>
+                      {/^\d{4}-\d{2}-\d{2}$/.test(group.date) && (
+                        <button
+                          type="button"
+                          onClick={() => onAddTransaction(group.date)}
+                          title={`${group.displayDate}에 거래 추가`}
+                          aria-label={`${group.displayDate}에 거래 추가`}
+                          className="inline-flex items-center justify-center w-6 h-6 rounded-md text-slate-500 bg-white border border-slate-200 hover:text-blue-600 hover:border-blue-300 hover:bg-blue-50 transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 text-xs font-mono-num">
                       {group.income > 0 && (

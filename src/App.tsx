@@ -1973,7 +1973,7 @@ export default function App() {
                 setPendingMonthFilter(null);
               }}
               onYearChange={handleYearChange}
-              onAddTransaction={() => handleOpenAddModal()}
+              onAddTransaction={(dateISO) => handleOpenAddModal(dateISO)}
               onEditTransaction={handleOpenEditModal}
               onDeleteTransaction={handleDeleteTransaction}
               onOpenSettings={() => navigateTab('settings')}
