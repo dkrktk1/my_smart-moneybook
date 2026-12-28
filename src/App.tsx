@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   ListOrdered,
@@ -53,15 +53,27 @@ import {
   loadLedgerCache,
   saveLedgerCache,
 } from './services/ledgerCache';
-import { getMonthFromDate, getYearFromDate } from './utils/format';
+import { getMonthFromDate, getTodayISO, getYearFromDate } from './utils/format';
 import {
   applyTransactionsDeltaToSummary,
   generateClientUUID,
   mergeFetchedTransactionsWithPending,
 } from './utils/summaryOptimistic';
+import {
+  RecurringRule,
+  RecurringRuleInput,
+  buildRecurringTemplateDraft,
+  buildTransactionFromRule,
+  findDueRecurringTransactions,
+  getScheduledDateForMonth,
+  isRecurringTemplate,
+  markRulePostedLocally,
+  parseRecurringRule,
+} from './utils/recurring';
 import { ToastContainer } from './components/ToastContainer';
 import { ConfirmModal } from './components/ConfirmModal';
 import { TransactionModal } from './components/TransactionModal';
+import { RecurringManagerModal } from './components/RecurringManagerModal';
 import { LoginLockScreen } from './components/LoginLockScreen';
 import { PWAInstallBanner, PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -146,6 +158,7 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState | null>(null);
   const [txModalOpen, setTxModalOpen] = useState<boolean>(false);
+  const [recurringModalOpen, setRecurringModalOpen] = useState<boolean>(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [modalDefaultDate, setModalDefaultDate] = useState<string | undefined>(
     undefined
@@ -470,6 +483,115 @@ export default function App() {
         setMetaRows(res.meta);
         setTemplates(res.templates);
         cacheReadyRef.current = true;
+
+        // Auto-post due monthly recurring rules for the current month
+        const todayISO = getTodayISO();
+        const todayYearStr = todayISO.slice(0, 4);
+        const todayMonthNum = Number(todayISO.slice(5, 7));
+        if (activeYear === todayYearStr && activeMonthNum === todayMonthNum) {
+          const parsedRules = res.templates
+            .map((t) => parseRecurringRule(t))
+            .filter((r): r is RecurringRule => r !== null);
+          const dueItems = findDueRecurringTransactions(
+            parsedRules,
+            res.monthTransactions,
+            todayISO
+          );
+          if (dueItems.length > 0) {
+            for (const item of dueItems) {
+              markRulePostedLocally(item.rule, item.ym);
+            }
+            const optimisticAutoRows: Transaction[] = dueItems.map(({ tx }) => ({
+              id: generateClientUUID(),
+              구분: tx.구분,
+              날짜: tx.날짜,
+              사용처: tx.사용처,
+              내역: tx.내역,
+              금액: tx.금액,
+              현금: tx.현금,
+              카드: tx.카드,
+              통장: tx.통장,
+              카드분류: tx.카드분류,
+              분류: tx.분류,
+              대분류: tx.대분류,
+              소분류: tx.소분류,
+              태그: tx.태그,
+              낭비: tx.낭비,
+              dedup_key: tx.dedup_key || '',
+              ...(tx.loan_id ? { loan_id: tx.loan_id } : {}),
+            }));
+
+            for (const tx of optimisticAutoRows) {
+              pendingAddedTxRef.current.set(tx.id, tx);
+            }
+            setTxCache((prev) => ({
+              ...prev,
+              [todayYearStr]: [
+                ...optimisticAutoRows,
+                ...(prev[todayYearStr] || []),
+              ],
+            }));
+            setSummaryRows((prev) =>
+              applyTransactionsDeltaToSummary(prev, optimisticAutoRows, [])
+            );
+
+            void (async () => {
+              beginSync();
+              try {
+                const created = await apiAddTransactions(config, optimisticAutoRows);
+                for (const tx of optimisticAutoRows) {
+                  pendingAddedTxRef.current.delete(tx.id);
+                }
+                if (epoch !== sessionEpochRef.current) return;
+
+                if (created.length === optimisticAutoRows.length) {
+                  const mapByClientId = new Map<string, Transaction>();
+                  optimisticAutoRows.forEach((opt, i) => {
+                    mapByClientId.set(opt.id, created[i]);
+                  });
+                  setTxCache((prev) => ({
+                    ...prev,
+                    [todayYearStr]: (prev[todayYearStr] || []).map(
+                      (t) => mapByClientId.get(t.id) || t
+                    ),
+                  }));
+                }
+
+                const firstLabel =
+                  optimisticAutoRows[0].내역 || optimisticAutoRows[0].사용처 || '고정비';
+                showToast(
+                  'success',
+                  `고정비 ${optimisticAutoRows.length}건 자동 입력 완료`,
+                  optimisticAutoRows.length > 1
+                    ? `'${firstLabel}' 외 ${optimisticAutoRows.length - 1}건이 이번 달 거래내역에 자동 등록되었습니다.`
+                    : `'${firstLabel}' 항목이 이번 달 거래내역에 자동 등록되었습니다.`
+                );
+              } catch (autoErr) {
+                for (const tx of optimisticAutoRows) {
+                  pendingAddedTxRef.current.delete(tx.id);
+                }
+                if (epoch !== sessionEpochRef.current) return;
+                const failedIds = new Set(optimisticAutoRows.map((t) => t.id));
+                setTxCache((prev) => ({
+                  ...prev,
+                  [todayYearStr]: (prev[todayYearStr] || []).filter(
+                    (t) => !failedIds.has(t.id)
+                  ),
+                }));
+                setSummaryRows((prev) =>
+                  applyTransactionsDeltaToSummary(prev, [], optimisticAutoRows)
+                );
+                showToast(
+                  'error',
+                  '고정비 자동 입력 실패',
+                  autoErr instanceof Error ? autoErr.message : '오류가 발생했습니다.'
+                );
+              } finally {
+                endSync(epoch);
+              }
+            })();
+          }
+        }
       } catch (err) {
         if (epoch !== sessionEpochRef.current) return;
         showToast(
@@ -563,6 +685,7 @@ export default function App() {
       setYearLoading(false);
       setLoansLoading(false);
       setTxModalOpen(false);
+      setRecurringModalOpen(false);
       setEditingTx(null);
       setConfirmModal(null);
       setLockNotice(reasonNotice);
@@ -1540,6 +1663,78 @@ export default function App() {
     [apiConfig, showToast, updateToast, beginSync, endSync]
   );
 
+  // --- Recurring Fixed-Expense Rules (backed by Google Sheet Templates) ---
+  const normalTemplates = useMemo(
+    () => templates.filter((tpl) => !isRecurringTemplate(tpl)),
+    [templates]
+  );
+
+  const recurringRules = useMemo(
+    () =>
+      templates
+        .map((tpl) => parseRecurringRule(tpl))
+        .filter((r): r is RecurringRule => r !== null),
+    [templates]
+  );
+
+  const handlePostRecurringNow = useCallback(
+    (rule: RecurringRule) => {
+      const todayISO = getTodayISO();
+      const [yStr, mStr] = todayISO.split('-');
+      const ym = `${yStr}-${mStr}`;
+      const dateISO = getScheduledDateForMonth(
+        Number(yStr),
+        Number(mStr),
+        rule.매월일자
+      );
+      const txDraft = buildTransactionFromRule(rule, dateISO);
+      markRulePostedLocally(rule, ym);
+      handleSaveTransaction({ isEdit: false, row: txDraft });
+    },
+    [handleSaveTransaction]
+  );
+
+  const handleAddRecurringRule = useCallback(
+    (ruleInput: RecurringRuleInput, postThisMonthNow: boolean) => {
+      const draft = buildRecurringTemplateDraft(ruleInput);
+      handleAddTemplate(draft);
+      if (postThisMonthNow) {
+        const tempRule: RecurringRule = {
+          id: generateClientUUID(),
+          ...ruleInput,
+        };
+        handlePostRecurringNow(tempRule);
+      }
+    },
+    [handleAddTemplate, handlePostRecurringNow]
+  );
+
+  const handleUpdateRecurringRule = useCallback(
+    (oldRule: RecurringRule, updatedInput: RecurringRuleInput) => {
+      const oldTpl = templates.find((t) => t.template_id === oldRule.id);
+      if (!oldTpl) return;
+      handleUpdateTemplate(oldTpl, buildRecurringTemplateDraft(updatedInput));
+    },
+    [templates, handleUpdateTemplate]
+  );
+
+  const handleToggleRecurringActive = useCallback(
+    (rule: RecurringRule) => {
+      const { id: _id, ...rest } = rule;
+      handleUpdateRecurringRule(rule, { ...rest, 활성: !rule.활성 });
+    },
+    [handleUpdateRecurringRule]
+  );
+
+  const handleDeleteRecurringRule = useCallback(
+    (rule: RecurringRule) => {
+      const oldTpl = templates.find((t) => t.template_id === rule.id);
+      if (!oldTpl) return;
+      handleDeleteTemplate(oldTpl);
+    },
+    [templates, handleDeleteTemplate]
+  );
+
   // --- Settings callbacks ---
   const handleConfigSaved = useCallback(
     async (nextConfig: ApiConfig) => {
@@ -1772,6 +1967,7 @@ export default function App() {
               isConfigured={isConfigured}
               initialMajorFilter={pendingMajorFilter}
               initialMonthFilter={pendingMonthFilter}
+              recurringCount={recurringRules.filter((r) => r.활성).length}
               onClearInitialMajorFilter={() => {
                 setPendingMajorFilter('');
                 setPendingMonthFilter(null);
@@ -1781,6 +1977,7 @@ export default function App() {
               onEditTransaction={handleOpenEditModal}
               onDeleteTransaction={handleDeleteTransaction}
               onOpenSettings={() => navigateTab('settings')}
+              onOpenRecurringManager={() => setRecurringModalOpen(true)}
             />
           )}
 
@@ -1859,12 +2056,26 @@ export default function App() {
         metaRows={metaRows}
         existingTransactions={currentTransactions}
         loans={loans}
-        templates={templates}
+        templates={normalTemplates}
         onClose={() => setTxModalOpen(false)}
         onSave={handleSaveTransaction}
         onAddTemplate={handleAddTemplate}
         onUpdateTemplate={handleUpdateTemplate}
         onDeleteTemplate={handleDeleteTemplate}
+      />
+
+      <RecurringManagerModal
+        isOpen={recurringModalOpen}
+        rules={recurringRules}
+        currentMonthTransactions={txCache[currentYearFallback] || []}
+        metaRows={metaRows}
+        existingTransactions={currentTransactions}
+        onClose={() => setRecurringModalOpen(false)}
+        onAddRule={handleAddRecurringRule}
+        onUpdateRule={handleUpdateRecurringRule}
+        onToggleRuleActive={handleToggleRecurringActive}
+        onDeleteRule={handleDeleteRecurringRule}
+        onPostRuleNow={handlePostRecurringNow}
       />
 
       <ConfirmModal

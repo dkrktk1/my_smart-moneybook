@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Settings2,
+  CalendarClock,
 } from 'lucide-react';
 import { MetaRow, Transaction } from '../types/ledger';
 import {
@@ -26,12 +27,14 @@ interface TransactionsTabProps {
   isConfigured: boolean;
   initialMajorFilter?: string;
   initialMonthFilter?: number | 'all' | null;
+  recurringCount?: number;
   onClearInitialMajorFilter?: () => void;
   onYearChange: (year: string) => void;
   onAddTransaction: () => void;
   onEditTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (tx: Transaction) => void;
   onOpenSettings: () => void;
+  onOpenRecurringManager?: () => void;
 }
 
 const PAGE_SIZE = 50;
@@ -45,12 +48,14 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
   isConfigured,
   initialMajorFilter,
   initialMonthFilter,
+  recurringCount = 0,
   onClearInitialMajorFilter,
   onYearChange,
   onAddTransaction,
   onEditTransaction,
   onDeleteTransaction,
   onOpenSettings,
+  onOpenRecurringManager,
 }) => {
   const currentMonthStr = String(new Date().getMonth() + 1);
   const [monthFilter, setMonthFilter] = useState<string>(() =>
@@ -341,14 +346,31 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onAddTransaction}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            거래 추가
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenRecurringManager && (
+              <button
+                type="button"
+                onClick={onOpenRecurringManager}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                <CalendarClock className="w-4 h-4" />
+                <span>고정비 자동입력</span>
+                {recurringCount > 0 && (
+                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-mono-num font-bold rounded bg-white text-blue-700 border border-blue-200">
+                    {recurringCount}
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onAddTransaction}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              거래 추가
+            </button>
+          </div>
         </div>
 
         {/* Dropdowns & Search */}
