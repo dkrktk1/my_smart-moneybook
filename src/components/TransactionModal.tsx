@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, ChevronDown, Star, Landmark } from 'lucide-react';
+import { X, ChevronDown, Star, Landmark, CalendarClock } from 'lucide-react';
 import {
   LoanWithStats,
   MetaRow,
@@ -18,6 +18,7 @@ import {
   splitCategory,
 } from '../utils/format';
 import { buildSeparatedCategories } from '../constants/categories';
+import { RecurringRuleInput, getNextYearMonth } from '../utils/recurring';
 import { TemplateManagerModal } from './TemplateManagerModal';
 
 interface TransactionModalProps {
@@ -39,6 +40,7 @@ interface TransactionModalProps {
   onAddTemplate: (template: TemplateDraft) => Promise<void> | void;
   onUpdateTemplate: (oldTemplate: Template, updatedDraft: TemplateDraft) => void;
   onDeleteTemplate: (template: Template) => void;
+  onAddRecurringRule?: (rule: RecurringRuleInput) => void;
 }
 
 interface ComboboxFieldProps {
@@ -151,6 +153,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   onAddTemplate,
   onUpdateTemplate,
   onDeleteTemplate,
+  onAddRecurringRule,
 }) => {
   const [type, setType] = useState<TransactionType>('지출');
   const [date, setDate] = useState(getTodayISO());
@@ -176,6 +179,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [showSaveTemplateBox, setShowSaveTemplateBox] = useState(false);
   const [templateNameInput, setTemplateNameInput] = useState('');
   const [savingTemplate, setSavingTemplate] = useState(false);
+
+  // Recurring fixed-expense save inline state
+  const [showSaveRecurringBox, setShowSaveRecurringBox] = useState(false);
+  const [recurringDayStr, setRecurringDayStr] = useState('25');
+  const [recurringNameInput, setRecurringNameInput] = useState('');
 
   // Separated expense / income category catalogs
   const separatedCategories = useMemo(
@@ -249,6 +257,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setFormError('');
     setShowSaveTemplateBox(false);
     setTemplateNameInput('');
+    setShowSaveRecurringBox(false);
+    setRecurringNameInput('');
 
     if (editingTransaction) {
       const txType = editingTransaction.구분;
@@ -399,10 +409,25 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const handleOpenSaveTemplate = () => {
     if (!showSaveTemplateBox) {
+      setShowSaveRecurringBox(false);
       setTemplateNameInput(memo.trim() || merchant.trim() || '');
       setShowSaveTemplateBox(true);
     } else {
       setShowSaveTemplateBox(false);
+    }
+  };
+
+  const handleOpenSaveRecurring = () => {
+    if (!showSaveRecurringBox) {
+      setShowSaveTemplateBox(false);
+      const parsedDay = /^\d{4}-\d{2}-\d{2}$/.test(date)
+        ? Number(date.slice(8, 10))
+        : new Date().getDate();
+      setRecurringDayStr(String(Math.min(31, Math.max(1, parsedDay || 1))));
+      setRecurringNameInput(memo.trim() || merchant.trim() || '');
+      setShowSaveRecurringBox(true);
+    } else {
+      setShowSaveRecurringBox(false);
     }
   };
 
@@ -451,6 +476,64 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     } finally {
       setSavingTemplate(false);
     }
+  };
+
+  const handleConfirmSaveRecurring = () => {
+    if (!onAddRecurringRule) return;
+    const ruleName = recurringNameInput.trim() || memo.trim() || merchant.trim();
+    if (!ruleName) {
+      setFormError('고정비 항목 이름을 입력해 주세요.');
+      return;
+    }
+
+    const cash = type === '지출' ? parseNumInput(cashStr) : 0;
+    const card = type === '지출' ? parseNumInput(cardStr) : 0;
+    let amount = parseNumInput(amountStr);
+    if (type === '지출' && amount === 0 && cash + card > 0) {
+      amount = cash + card;
+    }
+    if (amount <= 0) {
+      setFormError('고정비로 저장하려면 금액이 0원보다 커야 합니다.');
+      return;
+    }
+
+    const dayNum = Math.min(31, Math.max(1, Math.round(Number(recurringDayStr) || 1)));
+    const todayISO = getTodayISO();
+    const currentYM = todayISO.slice(0, 7);
+    const todayDay = Number(todayISO.slice(8, 10));
+    const txYM = /^\d{4}-\d{2}/.test(date) ? date.slice(0, 7) : currentYM;
+
+    // Avoid duplicating the transaction currently being added/edited in this month
+    const startYM =
+      txYM === currentYM || dayNum <= todayDay
+        ? getNextYearMonth(currentYM)
+        : currentYM;
+
+    const catInfo = category.trim() ? splitCategory(category) : { 분류: '기타' };
+
+    const ruleInput: RecurringRuleInput = {
+      이름: ruleName,
+      구분: type,
+      매월일자: dayNum,
+      활성: true,
+      시작연월: startYM,
+      사용처: merchant.trim(),
+      내역: memo.trim() || ruleName,
+      금액: amount,
+      현금: cash,
+      카드: card,
+      통장: bank.trim(),
+      카드분류: type === '지출' ? cardType.trim() : '',
+      분류: catInfo.분류,
+      태그: tag.trim(),
+      낭비: type === '지출' && isWaste ? 'Y' : '',
+      ...(loanId ? { loan_id: loanId } : {}),
+    };
+
+    setFormError('');
+    onAddRecurringRule(ruleInput);
+    setShowSaveRecurringBox(false);
+    setRecurringNameInput('');
   };
 
   const handleMajorSelectChange = (major: string) => {
@@ -1064,6 +1147,55 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </div>
           )}
 
+          {/* 고정비로 저장 인라인 박스 */}
+          {showSaveRecurringBox && (
+            <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2.5">
+              <span className="block text-xs font-semibold text-blue-900">
+                매월 고정비 자동입력으로 등록
+              </span>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-xs font-medium text-blue-900 whitespace-nowrap">
+                    매월
+                  </span>
+                  <input
+                    id="recur-inline-day"
+                    type="number"
+                    min="1"
+                    max="31"
+                    inputMode="numeric"
+                    aria-label="매월 자동 입력일"
+                    value={recurringDayStr}
+                    onChange={(e) => setRecurringDayStr(e.target.value)}
+                    className="w-16 h-9 px-2 text-sm font-mono-num font-semibold text-right text-slate-900 bg-white border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  <span className="text-xs font-medium text-blue-900 whitespace-nowrap">
+                    일
+                  </span>
+                </div>
+                <input
+                  id="recur-inline-name"
+                  type="text"
+                  aria-label="고정비 항목 이름"
+                  value={recurringNameInput}
+                  onChange={(e) => setRecurringNameInput(e.target.value)}
+                  placeholder="예: 인터넷 요금, 실비보험료, 대출 이자"
+                  className="flex-1 min-w-0 h-9 px-3 text-sm text-slate-900 bg-white border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleConfirmSaveRecurring}
+                  className="px-3.5 h-9 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0"
+                >
+                  고정비 등록
+                </button>
+              </div>
+              <p className="text-[11px] text-blue-800">
+                현재 입력된 금액·분류·결제수단이 매월 자동 입력으로 저장됩니다. (이번 달 중복 입력을 막기 위해 다음 달부터 자동 반영됩니다.)
+              </p>
+            </div>
+          )}
+
           {formError && (
             <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700">
               {formError}
@@ -1072,19 +1204,37 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
           {/* Footer actions */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 pt-4 border-t border-slate-200">
-            <button
-              type="button"
-              onClick={handleOpenSaveTemplate}
-              disabled={saving || savingTemplate}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                showSaveTemplateBox
-                  ? 'bg-amber-50 text-amber-800 border-amber-300'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <Star className="w-3.5 h-3.5 text-amber-500" />
-              자주 쓰는 내역으로 저장
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleOpenSaveTemplate}
+                disabled={saving || savingTemplate}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                  showSaveTemplateBox
+                    ? 'bg-amber-50 text-amber-800 border-amber-300'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <Star className="w-3.5 h-3.5 text-amber-500" />
+                자주 쓰는 내역으로 저장
+              </button>
+
+              {onAddRecurringRule && (
+                <button
+                  type="button"
+                  onClick={handleOpenSaveRecurring}
+                  disabled={saving || savingTemplate}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                    showSaveRecurringBox
+                      ? 'bg-blue-50 text-blue-800 border-blue-300'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <CalendarClock className="w-3.5 h-3.5 text-blue-600" />
+                  고정비로 저장
+                </button>
+              )}
+            </div>
 
             <div className="flex items-center gap-2">
               <button

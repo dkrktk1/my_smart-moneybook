@@ -2062,6 +2062,7 @@ export default function App() {
         onAddTemplate={handleAddTemplate}
         onUpdateTemplate={handleUpdateTemplate}
         onDeleteTemplate={handleDeleteTemplate}
+        onAddRecurringRule={(rule) => handleAddRecurringRule(rule, false)}
       />
 
       <RecurringManagerModal
